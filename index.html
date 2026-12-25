@@ -314,6 +314,38 @@
   .action-btn.primary{background:var(--ui-blue); color:#fff;}
   .action-btn:hover{opacity:0.88;}
   .action-btn:focus-visible{outline:2px solid var(--ui-blue); outline-offset:2px;}
+  .save-sheet{
+    position:fixed;
+    inset:0;
+    z-index:1000;
+    display:flex;
+    align-items:center;
+    justify-content:center;
+    padding:16px;
+    background:rgba(19,35,63,0.55);
+  }
+  .save-sheet[hidden]{display:none;}
+  .save-card{
+    width:100%;
+    max-width:460px;
+    background:#fff;
+    border-radius:14px;
+    padding:18px;
+    display:flex;
+    flex-direction:column;
+    gap:12px;
+  }
+  .save-card p{margin:0; font-size:15px; line-height:1.5; font-weight:600; text-align:center;}
+  .save-card img{
+    width:100%;
+    height:auto;
+    border:1px solid var(--line);
+    border-radius:8px;
+    -webkit-touch-callout:default;
+    -webkit-user-select:auto;
+    user-select:auto;
+  }
+  .save-card .action-btn{flex:none;}
   .action-btn:disabled{opacity:0.6; cursor:default;}
   .plaque{
     width:100%;
@@ -545,6 +577,14 @@
 </ol>
 <p class="shop-note">Vì tên khắc là của riêng bạn, cho shop xin <strong>thanh toán đủ trước khi khắc</strong> nha ♡ Thích icon hay mẫu khác thì nhắn shop liền nhé!</p>
 </div>
+</div>
+
+<div class="save-sheet" id="saveSheet" role="dialog" aria-modal="true" aria-labelledby="saveMsg" hidden>
+  <div class="save-card">
+    <p id="saveMsg"></p>
+    <img id="saveImg" alt="Ảnh mô phỏng khắc tên">
+    <button type="button" class="action-btn" id="saveClose">Đóng</button>
+  </div>
 </div>
 
 <div class="layout">
@@ -981,7 +1021,7 @@
 
     let word = [];
     function flushWord(){
-      if (word.length) { pieces.push(`"${word.join('')}"`); word = []; }
+      if (word.length) { pieces.push(word.join('')); word = []; }
     }
     chars.forEach((c, i) => {
       if (c === ' ' && byPos[i]) {
@@ -1000,7 +1040,7 @@
       .map(el => letterFor(parseInt(el.dataset.iconIdx, 10)));
 
     let codeStr = (state.frame !== null ? `Khung ${state.frame + 1} + ` : '') + `Font ${state.font + 1}`;
-    if (pieces.length) codeStr += ' + ' + pieces.join(' + ');
+    if (pieces.length) codeStr += ': ' + pieces.join(' + ');
     if (floatingLetters.length) codeStr += ' + rời: ' + floatingLetters.map(l => `icon ${l}`).join(', ');
 
     orderCode.textContent = codeStr;
@@ -1140,7 +1180,7 @@
   }
 
   // --- Tải PNG & copy nội dung ---
-  const EXPORT_SCALE = 4;
+  const EXPORT_WIDTH = 2080; // bề ngang ảnh PNG (px), như nhau trên điện thoại và máy tính
 
   // vẽ ảnh theo kiểu object-fit: contain
   function drawContain(ctx, img, x, y, w, h){
@@ -1200,6 +1240,7 @@
   // Vẽ lại đúng những gì đang thấy trong ô xem trước (nền trắng, không có mã đơn và nút điều khiển)
   function renderPng(){
     const pw = plaque.clientWidth, ph = plaque.clientHeight;
+    const EXPORT_SCALE = EXPORT_WIDTH / pw;
     const out = document.createElement('canvas');
     out.width = Math.round(pw * EXPORT_SCALE);
     out.height = Math.round(ph * EXPORT_SCALE);
@@ -1233,27 +1274,81 @@
   }
 
   const downloadBtn = document.getElementById('downloadBtn');
-  downloadBtn.addEventListener('click', async () => {
-    downloadBtn.disabled = true;
+  const saveSheet = document.getElementById('saveSheet');
+  const saveImg = document.getElementById('saveImg');
+  const saveMsg = document.getElementById('saveMsg');
+
+  const UA = navigator.userAgent;
+  const IS_IOS = /iPhone|iPad|iPod/.test(UA) || (/Macintosh/.test(UA) && navigator.maxTouchPoints > 1);
+  const IS_ANDROID = /Android/.test(UA);
+  // trình duyệt bên trong Messenger, Instagram, Zalo, TikTok... thường chặn tải file
+  const IN_APP = /FBAN|FBAV|FB_IAB|Instagram|Zalo|TikTok|musical_ly|BytedanceWebview|Line\/|; wv\)/i.test(UA);
+
+  // tên file = nội dung khắc ở góc phải; dấu ":" và ký tự cấm trong tên file được thay
+  function pngName(){
+    return orderCode.textContent
+      .replace(/\s*:\s*/g, ' - ').replace(/[\\/*?"<>|]/g, '').replace(/\s+/g, ' ').trim() + '.png';
+  }
+  // chuyển ngay trong lúc bấm: iPhone chỉ cho mở bảng lưu ảnh khi còn trong thao tác bấm
+  function dataUrlToBlob(url){
+    const bin = atob(url.split(',')[1]), bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    return new Blob([bytes], { type: 'image/png' });
+  }
+  function downloadBlob(blob, name){
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = name;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+  }
+  function openSaveSheet(url, msg){
+    saveImg.src = url;
+    saveMsg.textContent = msg;
+    saveSheet.hidden = false;
+  }
+  function closeSaveSheet(){ saveSheet.hidden = true; saveImg.removeAttribute('src'); }
+  document.getElementById('saveClose').addEventListener('click', closeSaveSheet);
+  saveSheet.addEventListener('click', e => { if (e.target === saveSheet) closeSaveSheet(); });
+  document.addEventListener('keydown', e => { if (e.key === 'Escape') closeSaveSheet(); });
+
+  downloadBtn.addEventListener('click', () => {
+    let url, blob;
+    const name = pngName();
     try {
-      if (document.fonts) await document.fonts.ready;
-      const blob = await new Promise((ok, fail) =>
-        renderPng().toBlob(b => b ? ok(b) : fail(new Error('toBlob')), 'image/png'));
-      const name = (document.getElementById('textInput').value || 'Bondé Cosmetics')
-        .replace(/[\\/:*?"<>|]/g, '').trim().replace(/\s+/g, '-') || 'ten';
-      const a = document.createElement('a');
-      a.href = URL.createObjectURL(blob);
-      a.download = `bonde-${name}.png`;
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      setTimeout(() => URL.revokeObjectURL(a.href), 10000);
-      flashButton(downloadBtn, 'Đã tải ảnh');
+      url = renderPng().toDataURL('image/png');
+      blob = dataUrlToBlob(url);
     } catch (err) {
       console.error(err);
-      flashButton(downloadBtn, 'Chưa tải được, thử lại nhé');
+      flashButton(downloadBtn, 'Chưa tạo được ảnh, thử lại nhé');
+      return;
     }
-    downloadBtn.disabled = false;
+
+    if (IS_IOS) {
+      const hold = () => openSaveSheet(url, 'Nhấn giữ vào ảnh, rồi chọn “Lưu vào Ảnh” nhé.');
+      let file = null;
+      try { file = new File([blob], name, { type: 'image/png' }); } catch (e) {}
+      if (file && navigator.canShare && navigator.canShare({ files: [file] })) {
+        flashButton(downloadBtn, 'Chọn “Lưu hình ảnh” nhé');
+        navigator.share({ files: [file] }).catch(err => {
+          if (err.name !== 'AbortError') hold(); // AbortError: khách tự đóng bảng
+        });
+      } else {
+        hold();
+      }
+    } else if (IS_ANDROID) {
+      if (IN_APP) {
+        openSaveSheet(url, 'Nhấn giữ vào ảnh để lưu. Nếu không lưu được, bấm dấu ⋮ rồi chọn mở bằng Chrome nhé.');
+      } else {
+        downloadBlob(blob, name);
+        openSaveSheet(url, 'Đã tải ảnh! Bạn mở Thư viện ảnh, mục Download là thấy. Chưa thấy thì nhấn giữ vào ảnh này để lưu nhé.');
+      }
+    } else {
+      downloadBlob(blob, name);
+      flashButton(downloadBtn, 'Đã tải ảnh');
+    }
   });
 
   async function copyText(str){
